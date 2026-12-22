@@ -53,6 +53,32 @@ restrictions are separate from payment: guests still see the "please login"
 modal because their progress is not saved.
 
 
+## AI + daily scheduling (2026-12-22)
+The Worker had a live `GEMINI_API_KEY`, but nothing was generating quizzes because
+the scheduler was still pointing at the old domain:
+
+- **Supabase pg_cron is dead.** All `cron.job` rows POST to
+  `https://sscmentorai.online/api/public/hooks/...`, which still serves Lovable
+  and answers **401**. Rewrite the rows (or finish the DNS move) before trusting
+  them again.
+- **Replacement scheduler:** `cron/` is a second Worker (`ssc-cron`) on one
+  Cloudflare Cron `*/5 * * * *`. `worker.js` maps UTC clock times to the same
+  hooks (quiz 06:00 IST + retries, current affairs, job scan, revision,
+  comeback, FCM reminder). Deploy with `npm run cf:cron`; the `APP_KEY` secret
+  must equal `SUPABASE_PUBLISHABLE_KEY`.
+- **Worker→Worker calls need the service binding.** A plain `fetch()` to another
+  `*.workers.dev` host returns Cloudflare **error 1042**; `cron/wrangler.jsonc`
+  binds the app as `APP` and calls `env.APP.fetch(...)`.
+- **Current-affairs quiz needed real news.** Free-tier Gemini has no Search
+  grounding (429), so "yesterday's news" produced `[]`. `src/lib/news.server.ts`
+  now pulls Google News RSS headlines and feeds them into the prompt.
+- **Model list fixed.** `gemini-*-pro` returns 429 without billing and used to
+  mask the real error; `MODELS` is now `gemini-2.5-flash` →
+  `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`.
+- **Push is optional.** `FIREBASE_SERVICE_ACCOUNT` is empty, so `fcm.server.ts`
+  now logs and skips instead of throwing — otherwise every cron job 500'd after
+  doing its actual work.
+
 ## Corrections made to my own earlier claims
 - I said the Worker bundle would fail to deploy over a 3 MB gzip limit. Wrong:
   Cloudflare removed the compressed limit in Sept 2026; the limit is 64 MiB

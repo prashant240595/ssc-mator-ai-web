@@ -15,7 +15,8 @@
     "cf:deploy": "wrangler deploy --config wrangler.jsonc",
     "deploy": "npm run build && npm run cf:deploy",
     "cf:tail": "wrangler tail --config wrangler.jsonc",
-    "cf:go-live": "node scripts/cf-go-live.mjs"
+    "cf:go-live": "node scripts/cf-go-live.mjs",
+    "cf:cron": "wrangler deploy --config cron/wrangler.jsonc"
   },
   "dependencies": {
     "@ai-sdk/openai-compatible": "^2.0.50",

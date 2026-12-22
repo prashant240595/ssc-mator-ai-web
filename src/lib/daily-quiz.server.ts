@@ -1,4 +1,5 @@
 import { geminiChat } from "@/lib/gemini-direct.server";
+import { fetchHeadlinesFor } from "@/lib/news.server";
 /**
  * Server-only helpers: generate bilingual daily quizzes (Mixed + Current Affairs)
  * using Lovable AI (Gemini) and persist to question_bank + daily_quizzes.
@@ -29,6 +30,7 @@ Rules:
 const CA_SYSTEM = `You are an SSC exam current-affairs question writer. Generate bilingual (English + Hindi) MCQs strictly from YESTERDAY'S news only.
 Rules:
 - STRICT DATE RULE: every question must be based on an event that was reported on the PREVIOUS DAY (the date given in the user prompt). Do NOT use older news, do NOT use "last 7 days" or "last 30 days" news, do NOT use evergreen/static GK.
+- SOURCE MATERIAL: the user prompt lists real headlines published that day. Build each question only from one of those headlines. Never invent an event, name, number, or result that is not in them.
 - COUNT IS FLEXIBLE: return only as many questions as there are genuinely important, exam-relevant news items from that single day. If only one important item exists, return exactly 1 question. Maximum 5. Never pad with filler, older news, or invented facts.
 - Cover only exam-relevant items: national & international news, awards, appointments, government schemes, science & tech, sports, economy, defence exercises, summits, obituaries, reports & indices.
 - Only include facts that are widely reported and verifiable. Skip anything speculative.
@@ -72,10 +74,10 @@ function readBilingual(v: unknown, fallback = ""): Bilingual {
   return { en: s, hi: s };
 }
 
-// Gemini retired gemini-2.5-flash-lite and gemini-2.5-pro for new API keys
-// (both now return 404), so the fallbacks moved to the 3.x ids. gemini-2.5-flash
-// is the only 2.x model still reachable and is the primary.
-const MODELS = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
+// Primary is the model that reliably returns the whole JSON payload fast.
+// Fallbacks must work on a free-tier key: every gemini-*-pro id answers 429
+// "quota exceeded" without billing, which used to hide the real failure.
+const MODELS = ["gemini-2.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -114,8 +116,11 @@ async function callGeminiOnce(system: string, user: string, minCount: number, mo
     parsed = JSON.parse(m[0]);
   }
   const qs = parsed.questions;
-  if (!Array.isArray(qs) || qs.length < minCount)
-    throw new Error(`AI returned fewer than ${minCount} questions`);
+  if (!Array.isArray(qs)) throw new Error("AI response had no questions array");
+  // Zero questions is a legitimate current-affairs answer ("nothing worth asking
+  // from that day"). Return it instead of burning retries on four models.
+  if (qs.length === 0) return [];
+  if (qs.length < minCount) throw new Error(`AI returned fewer than ${minCount} questions`);
 
   return qs.map((raw) => {
     const q = raw as {
@@ -162,7 +167,7 @@ async function persistQuiz(opts: {
   subjectOverride?: string;
   topicOverride?: (istDate: Date) => string;
   forceReplace?: boolean;
-}): Promise<{ quiz_id: string; quiz_date: string; created: boolean }> {
+}): Promise<{ quiz_id: string | null; quiz_date: string; created: boolean; skipped?: string }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
   const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
@@ -216,6 +221,9 @@ async function persistQuiz(opts: {
 
   const finalPrompt = opts.userPrompt + avoidBlock;
   const questions = await callGemini(opts.system, finalPrompt, opts.minCount);
+  if (questions.length === 0) {
+    return { quiz_id: null, quiz_date, created: false, skipped: "no-questions" };
+  }
   const take = opts.targetCount ?? Math.min(questions.length, opts.maxCount ?? questions.length);
   const list = questions.slice(0, take);
 
@@ -293,13 +301,27 @@ export async function generateAndPersistDailyQuiz(o?: { forceReplace?: boolean }
  * Also catalogued under subject "Current Affairs" with a 6-month topic folder. */
 export async function generateAndPersistCurrentAffairs(o?: { forceReplace?: boolean }) {
   const istNow = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
-  const yesterday = new Date(istNow.getTime() - 24 * 60 * 60 * 1000)
-    .toISOString()
-    .slice(0, 10);
+  const today = istNow.toISOString().slice(0, 10);
+  const yesterday = new Date(istNow.getTime() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+  // Free-tier Gemini cannot browse, so it gets the day's real headlines instead
+  // of being asked what happened (it answers that with an empty array).
+  const headlines = await fetchHeadlinesFor(yesterday);
+  if (headlines.length === 0) {
+    return { quiz_id: null, quiz_date: today, created: false, skipped: "no-news" };
+  }
+
+  const newsBlock = headlines
+    .map((h, i) => `${i + 1}. [${h.date}] ${h.title}${h.source ? ` — ${h.source}` : ""}`)
+    .join("\n");
+
   return persistQuiz({
     quiz_type: "current_affairs",
     system: CA_SYSTEM,
-    userPrompt: `Generate current-affairs MCQs (bilingual English+Hindi) using ONLY news events reported on ${yesterday} (IST) — the previous day. Do not use any news from any other date. Return one question per important event of that day: if only one important event exists, return exactly 1 question; return at most 5. Never pad with older or generic questions. Return JSON only.`,
+    userPrompt: `Generate current-affairs MCQs (bilingual English+Hindi) for ${yesterday} (IST) — the previous day — using ONLY the headlines below. Do not use any news outside these headlines. Return one question per important event: if only one important event exists, return exactly 1 question; return at most 5. Never pad with older or generic questions. Return JSON only.
+
+HEADLINES (${yesterday} IST):
+${newsBlock}`,
     minCount: 1,
     maxCount: 5,
     subjectOverride: "Current Affairs",

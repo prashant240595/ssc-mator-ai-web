@@ -168,6 +168,25 @@ https://www.sscmentorai.online/
 
 Without this, Google sign-in redirects back to the login page in a loop.
 
+### 1.8 Scheduled jobs (daily quiz, current affairs, notifications)
+
+Supabase `pg_cron` still points every job at `https://sscmentorai.online`, which
+serves the old Lovable build and answers **401** — that is why the daily quiz
+stopped appearing. Until the domain is moved (or the `cron.job` rows are
+rewritten), a tiny Worker does the scheduling instead:
+
+| Piece | Where |
+|---|---|
+| Scheduler | `cron/worker.js`, deployed as Worker `ssc-cron` |
+| Trigger | one Cloudflare Cron `*/5 * * * *`, dispatched by UTC clock in code |
+| Target | `APP_URL` var → the live app; hooks authenticate with `APP_KEY` (= `SUPABASE_PUBLISHABLE_KEY`) |
+| Deploy | `npm run cf:cron`, then `npx wrangler secret put APP_KEY --config cron/wrangler.jsonc` |
+| Manual run | `curl "https://ssc-cron.prashantsingh-240567.workers.dev/?job=generate-daily-quiz" -H "apikey: <APP_KEY>"` |
+| Logs | `npx wrangler tail ssc-cron --config cron/wrangler.jsonc` |
+
+`?job=all` runs every hook once — handy after changing `APP_URL` or the Gemini
+key. The hooks are idempotent, so running them twice never duplicates a quiz.
+
 ---
 
 ## 2. Daily workflow

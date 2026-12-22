@@ -36,9 +36,12 @@ function pemToArrayBuffer(pem: string): ArrayBuffer {
   return buf.buffer;
 }
 
-function getServiceAccount(): ServiceAccount {
+function getServiceAccount(): ServiceAccount | null {
   const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
-  if (!raw) throw new Error("FIREBASE_SERVICE_ACCOUNT not configured");
+  // Push notifications are optional. Without the service account every cron job
+  // used to die here and skip the work it had already finished, so a missing
+  // key now degrades to "no push" instead of a 500.
+  if (!raw) return null;
   const sa = JSON.parse(raw) as ServiceAccount;
   // Handle escaped newlines
   if (sa.private_key.includes("\\n")) {
@@ -47,11 +50,10 @@ function getServiceAccount(): ServiceAccount {
   return sa;
 }
 
-async function getAccessToken(): Promise<string> {
+async function getAccessToken(sa: ServiceAccount): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   if (cachedToken && cachedToken.expiresAt > now + 60) return cachedToken.token;
 
-  const sa = getServiceAccount();
   const header = { alg: "RS256", typ: "JWT" };
   const payload = {
     iss: sa.client_email,
@@ -107,7 +109,11 @@ export async function sendPushToTokens(
 ): Promise<{ sent: number; removed: number }> {
   if (tokens.length === 0) return { sent: 0, removed: 0 };
   const sa = getServiceAccount();
-  const accessToken = await getAccessToken();
+  if (!sa) {
+    console.warn("[fcm] FIREBASE_SERVICE_ACCOUNT not set — skipping push");
+    return { sent: 0, removed: 0 };
+  }
+  const accessToken = await getAccessToken(sa);
   const url = `https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`;
 
   const badTokens: string[] = [];

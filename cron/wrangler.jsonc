@@ -1,0 +1,33 @@
+// Scheduler Worker for SSC Mentor AI — see worker.js for what it calls and why.
+//
+// Deploy:  npx wrangler deploy --config cron/wrangler.jsonc
+// Secret:  npx wrangler secret put APP_KEY --config cron/wrangler.jsonc
+//          (value = SUPABASE_PUBLISHABLE_KEY from .env, the hooks' `apikey`)
+// Logs:    npx wrangler tail ssc-cron --config cron/wrangler.jsonc
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "ssc-cron",
+  "main": "worker.js",
+  "compatibility_date": "2026-09-28",
+  "triggers": {
+    // One trigger, dispatched by clock time inside worker.js. Cloudflare's free
+    // plan caps cron triggers per Worker, so 15 schedules share this one.
+    "crons": ["*/5 * * * *"]
+  },
+  "observability": {
+    "enabled": true
+  },
+  // Direct Worker-to-Worker calls. Without this the cron Worker's fetch() to the
+  // app's *.workers.dev host fails with Cloudflare error 1042 (same-zone fetch).
+  "services": [
+    {
+      "binding": "APP",
+      "service": "ssc-mentor-ai"
+    }
+  ],
+  "vars": {
+    // Point this at the custom domain once sscmentorai.online is moved to the
+    // Worker; until then the workers.dev URL is the only live deployment.
+    "APP_URL": "https://ssc-mentor-ai.prashantsingh-240567.workers.dev"
+  }
+}
