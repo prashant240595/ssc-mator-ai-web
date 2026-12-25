@@ -75,9 +75,30 @@ the scheduler was still pointing at the old domain:
 - **Model list fixed.** `gemini-*-pro` returns 429 without billing and used to
   mask the real error; `MODELS` is now `gemini-2.5-flash` →
   `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`.
-- **Push is optional.** `FIREBASE_SERVICE_ACCOUNT` is empty, so `fcm.server.ts`
-  now logs and skips instead of throwing — otherwise every cron job 500'd after
-  doing its actual work.
+- **Push is live (2026-12-22).** `FIREBASE_SERVICE_ACCOUNT` is now set on the Worker
+  (service account JSON; OAuth token exchange verified 200). If it is ever missing,
+  `fcm.server.ts` logs and skips instead of throwing so cron work still succeeds.
+
+## Topic cleanup (2026-12-25)
+`question_bank.topic_name` had 182 labels across 6 subjects, many of them the same
+topic under different spellings/word orders (`Spotting Error` vs `Error Spotting`,
+`Mixture & Alligation` vs `Mixture & Allegation`, `Coding Decoding` vs
+`Coding-Decoding`). Since `list_topics` groups by exact string, practice showed
+duplicate cards with split question counts.
+
+- Merged **1,247 of 5,059** rows into **90 canonical topics** (from 182) across 5
+  subjects: Quant 47→21, Reasoning 56→28, GA 37→19, English 26→14, CA 11→8.
+- `English Comprehension` (8 q) was merged into `English`; 4 misfiled Quant topics
+  in Reasoning (Geometry, Probability, Ratio, Mixture = 8 q) moved to Quant.
+- Only `subject`/`topic_name` changed; no questions deleted. Backup of the old
+  mapping is at `C:\Users\N.PK\AppData\Local\Temp\opencode\topic-merge-backup-2026-12-25.json`
+  and the idempotent migration is `supabase/migrations/20261225090000_merge_duplicate_topics.sql`.
+- Future-proofing: `src/lib/topic-taxonomy.ts` (`normalizeTopic`) maps variants to
+  canonical names; `daily-quiz.server.ts` runs every generated question through it,
+  uses `English` (not `English Comprehension`) as the subject, and gives the CA
+  prompt a fixed single-tag list so compound tags don't recreate duplicates.
+- Known leftover: `question_bank` has some duplicate *question content* rows (same
+  text, different ids). Topics were merged only; duplicate questions were not deleted.
 
 ## Corrections made to my own earlier claims
 - I said the Worker bundle would fail to deploy over a 3 MB gzip limit. Wrong:

@@ -1,5 +1,6 @@
 import { geminiChat } from "@/lib/gemini-direct.server";
 import { fetchHeadlinesFor } from "@/lib/news.server";
+import { normalizeTopic } from "@/lib/topic-taxonomy";
 /**
  * Server-only helpers: generate bilingual daily quizzes (Mixed + Current Affairs)
  * using Lovable AI (Gemini) and persist to question_bank + daily_quizzes.
@@ -20,10 +21,10 @@ Rules:
 - Mix subjects: 3 General Awareness, 3 Quantitative Aptitude, 2 Reasoning, 2 English.
 - Each question must have exactly 4 options and exactly one correct answer.
 - Provide BOTH English and Hindi translations for question text, every option, and the explanation.
-- Include a specific "topic" per question (e.g. "History", "Algebra", "Coding-Decoding", "Synonyms").
+- Include a specific "topic" per question (e.g. "History", "Algebra", "Coding-Decoding", "Synonyms & Antonyms").
 - Difficulty: SSC CGL Tier 1. Clear, unambiguous, factually correct.
 - No images, no LaTeX. Plain text only.
-- Use these EXACT subject names: "General Awareness", "Quantitative Aptitude", "General Intelligence and Reasoning", "English Comprehension".
+- Use these EXACT subject names: "General Awareness", "Quantitative Aptitude", "General Intelligence and Reasoning", "English".
 - Return ONLY valid JSON (no markdown, no prose) matching:
 {"questions":[{"text":{"en":"...","hi":"..."},"options":[{"en":"...","hi":"..."},{"en":"...","hi":"..."},{"en":"...","hi":"..."},{"en":"...","hi":"..."}],"correct":0,"explanation":{"en":"...","hi":"..."},"subject":"...","topic":"..."}]}`;
 
@@ -36,16 +37,16 @@ Rules:
 - Only include facts that are widely reported and verifiable. Skip anything speculative.
 - Each question: exactly 4 options and exactly one correct answer.
 - Provide BOTH English and Hindi for text, options, and explanation.
-- Include a "topic" per question (e.g. "Awards", "Sports", "Appointments", "Schemes").
+- Include a "topic" per question using ONE tag from this exact list: "National News", "International News", "Appointments", "Government Schemes", "Economy", "Defence", "Science & Tech", "State News", "Obituaries", "Awards", "Sports", "Important Days", "Reports & Indices", "Summits". Never combine two tags (write "Economy", not "Economy & Railways").
 - Each question must cover a DIFFERENT event from that day. No repeats or paraphrases.
 - Mention the event date inside the explanation.
 - Return ONLY valid JSON (no markdown, no prose) matching:
 {"questions":[{"text":{"en":"...","hi":"..."},"options":[{"en":"...","hi":"..."},{"en":"...","hi":"..."},{"en":"...","hi":"..."},{"en":"...","hi":"..."}],"correct":0,"explanation":{"en":"...","hi":"..."},"subject":"Current Affairs","topic":"..."}]}`;
 
 const SUBJECT_ALIASES: Record<string, string> = {
-  english: "English Comprehension",
-  "english language": "English Comprehension",
-  "english comprehension": "English Comprehension",
+  english: "English",
+  "english language": "English",
+  "english comprehension": "English",
   reasoning: "General Intelligence and Reasoning",
   "general intelligence": "General Intelligence and Reasoning",
   "general intelligence and reasoning": "General Intelligence and Reasoning",
@@ -236,18 +237,20 @@ async function persistQuiz(opts: {
   // not lumped under a single "Daily Quiz" folder.
   const categoryType = "subject_practice";
 
-  const rows = list.map((q) => ({
-    subject: opts.subjectOverride ?? q.subject,
-    text: q.text,
-    options: q.options.map((opt, i) => ({ text: opt, isCorrect: i === q.correct })),
-    correct: q.correct,
-    explanation: q.explanation,
-    category_type: categoryType,
-    topic_name: caTopic
-      ? `${caTopic} > ${q.topic || "Mixed"}`
-      : q.topic || "General",
-    difficulty: "medium",
-  }));
+  const rows = list.map((q) => {
+    const subject = opts.subjectOverride ?? q.subject;
+    const topic = normalizeTopic(subject, q.topic || "General");
+    return {
+      subject,
+      text: q.text,
+      options: q.options.map((opt, i) => ({ text: opt, isCorrect: i === q.correct })),
+      correct: q.correct,
+      explanation: q.explanation,
+      category_type: categoryType,
+      topic_name: caTopic ? `${caTopic} > ${topic}` : topic,
+      difficulty: "medium",
+    };
+  });
 
 
   const { data: inserted, error: insErr } = await supabaseAdmin
