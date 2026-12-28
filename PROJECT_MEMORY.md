@@ -100,6 +100,27 @@ duplicate cards with split question counts.
 - Known leftover: `question_bank` has some duplicate *question content* rows (same
   text, different ids). Topics were merged only; duplicate questions were not deleted.
 
+## Government job auto-publish (2026-12-28)
+- `scanAndDraftJobs()` (`src/lib/job-scan.server.ts`) now auto-publishes every
+  generated job article: it saves the `job_drafts` row, inserts into `blog_posts`
+  (`post_type: "job"`, `published: true`, unique slug via shared
+  `publishDraftToBlogPosts`), then marks the draft `published` with
+  `published_post_slug` and `reviewed_at`. Admin approval is no longer needed.
+- Drafts remain `pending` only if the blog insert fails; admin UI
+  (`/admin/job-drafts`) defaults to `published`, shows `Retry publish` for pending
+  failures, and no longer expects routine publishing. `publishJobDraft` reuses the
+  shared helper and is idempotent for already-published drafts.
+- Cron hook `/api/public/hooks/scan-govt-jobs` push copy now says
+  `N new job post(s) published` with link to `/jobs`.
+- Verified live on Worker version `1c2042f3-bf18-4f75-9605-81a28295839c`:
+  manual hook run scanned 121 links, created 2 and published 2 (`pending: 0`);
+  both posts returned HTTP 200 on `/jobs/<slug>` and appeared on `/jobs`.
+  DB had 0 pending drafts before and after; existing pending drafts were none.
+- Android app (separate project `C:\Users\N.PK\AndroidStudioProjects\SscMentorAi`):
+  exam/PYQ/mock-test start interstitial removed and `showNormalInterstitialAd()`
+  now has an `isExamOrPracticePage()` URL guard; stale `practice_native_ad` hidden
+  on exam/test URLs; `compileDebugKotlin` passed. User builds/signs the APK.
+
 ## Corrections made to my own earlier claims
 - I said the Worker bundle would fail to deploy over a 3 MB gzip limit. Wrong:
   Cloudflare removed the compressed limit in Sept 2026; the limit is 64 MiB

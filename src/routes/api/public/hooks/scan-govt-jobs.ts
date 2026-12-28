@@ -1,7 +1,8 @@
 /**
  * Cron endpoint: scans the government-job source site, asks Gemini to write
- * article drafts for new postings, saves them as PENDING drafts and pushes a
- * notification to the admin. Nothing is published automatically.
+ * articles for new postings, and auto-publishes them directly to /jobs
+ * (blog_posts). A notification is pushed to the admin; drafts stay pending
+ * only when auto-publish fails.
  * Auth: `apikey` header must equal SUPABASE_PUBLISHABLE_KEY.
  */
 import { createFileRoute } from "@tanstack/react-router";
@@ -20,7 +21,7 @@ export const Route = createFileRoute("/api/public/hooks/scan-govt-jobs")({
         }
         try {
           const result = await scanAndDraftJobs();
-          if (result.created > 0) {
+          if (result.published > 0 || result.pending > 0) {
             const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
             const { data: admins } = await supabaseAdmin
               .from("profiles")
@@ -28,14 +29,22 @@ export const Route = createFileRoute("/api/public/hooks/scan-govt-jobs")({
               .ilike("email", ADMIN_EMAIL);
             const ids = (admins ?? []).map((r) => r.id as string);
             if (ids.length) {
+              const title =
+                result.published > 0
+                  ? `${result.published} new job post${result.published > 1 ? "s" : ""} published`
+                  : `${result.pending} job draft${result.pending > 1 ? "s" : ""} pending review`;
+              const body =
+                result.titles.slice(0, 2).join(" • ") +
+                (result.titles.length > 2 ? " …" : "") +
+                (result.published > 0 ? " — live on /jobs" : "") +
+                (result.pending > 0 && result.published > 0
+                  ? ` · ${result.pending} failed to auto-publish`
+                  : "");
               await sendPushToUsers(ids, {
-                title: `${result.created} new job article${result.created > 1 ? "s" : ""} ready`,
-                body:
-                  result.titles.slice(0, 2).join(" • ") +
-                  (result.titles.length > 2 ? " …" : "") +
-                  " — review and publish",
-                url: "/admin/job-drafts",
-                tag: "job_drafts",
+                title,
+                body,
+                url: result.published > 0 ? "/jobs" : "/admin/job-drafts",
+                tag: "job_posts",
               });
             }
           }

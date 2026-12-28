@@ -91,7 +91,7 @@ export const rejectJobDraft = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
-/** Publishes an approved draft into blog_posts as a job post. */
+/** Manual fallback: publishes a pending draft into blog_posts as a job post. */
 export const publishJobDraft = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: { id: string }) => {
@@ -110,35 +110,22 @@ export const publishJobDraft = createServerFn({ method: "POST" })
     if (!draft) throw new Error("Draft not found");
     const d = draft as any;
 
-    // unique slug
-    let slug = String(d.slug || "").trim() || `job-${Date.now()}`;
-    for (let i = 0; i < 20; i++) {
-      const { data: clash } = await supabaseAdmin
-        .from("blog_posts")
-        .select("slug")
-        .eq("slug", slug)
-        .maybeSingle();
-      if (!clash) break;
-      slug = `${String(d.slug)}-${i + 2}`;
+    // Already auto-published: don't insert a duplicate blog post.
+    if (d.status === "published" && d.published_post_slug) {
+      return { ok: true, slug: String(d.published_post_slug) };
     }
 
-    const words = String(d.content_md ?? "").split(/\s+/).length;
-    const { error: insErr } = await supabaseAdmin.from("blog_posts").insert({
-      slug,
+    const { publishDraftToBlogPosts } = await import("@/lib/job-scan.server");
+    const { slug } = await publishDraftToBlogPosts({
       title: d.title,
+      slug: d.slug,
       excerpt: d.excerpt,
       content_md: d.content_md,
-      tags: d.tags ?? [],
+      tags: d.tags,
       meta_title: d.meta_title,
       meta_description: d.meta_description,
-      post_type: "job",
-      job_stage: d.job_stage ?? "notification",
-      published: true,
-      published_at: new Date().toISOString(),
-      reading_minutes: Math.max(1, Math.round(words / 200)),
-      author_name: "SSC Mentor AI",
+      job_stage: d.job_stage,
     });
-    if (insErr) throw new Error(insErr.message);
 
     await supabaseAdmin
       .from("job_drafts" as never)

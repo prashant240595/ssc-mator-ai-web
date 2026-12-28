@@ -1,8 +1,10 @@
 /**
  * Server-only: scan a government-job source site, detect new postings,
- * and let Gemini write a full SEO article draft for admin review.
- * Nothing is published automatically — every article lands in `job_drafts`
- * with status = 'pending'.
+ * let Gemini write a full SEO article, and publish it directly to
+ * `blog_posts` (post_type = 'job', published = true). Every generated article
+ * is also recorded in `job_drafts`; it is marked `published` with the live
+ * slug immediately. A draft stays `pending` only if auto-publish fails, so
+ * the admin can review/publish it manually.
  */
 import { geminiChat } from "@/lib/gemini-direct.server";
 import type { JobStage } from "@/lib/job-stages";
@@ -207,12 +209,87 @@ export async function writeArticle(link: ScannedLink): Promise<DraftPayload | nu
   };
 }
 
+export type PublishableDraft = {
+  title: string;
+  slug: string;
+  excerpt?: string | null;
+  content_md: string;
+  tags?: string[] | null;
+  meta_title?: string | null;
+  meta_description?: string | null;
+  job_stage?: string | null;
+};
+
 /**
- * Full run: read source site(s), skip already-seen URLs, generate drafts.
+ * Inserts a job article into `blog_posts` as a live, published job post with
+ * a unique slug. Shared by the auto-publisher and the manual admin fallback.
  */
-export async function scanAndDraftJobs(
-  limit = MAX_NEW_PER_RUN,
-): Promise<{ scanned: number; created: number; titles: string[] }> {
+export async function publishDraftToBlogPosts(
+  draft: PublishableDraft,
+): Promise<{ slug: string }> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+  const baseSlug =
+    slugify(String(draft.slug || "").trim() || String(draft.title || "")) ||
+    `job-${Date.now()}`;
+  let slug = baseSlug;
+  for (let i = 0; i < 40; i++) {
+    const { data: clash, error } = await supabaseAdmin
+      .from("blog_posts")
+      .select("slug")
+      .eq("slug", slug)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!clash) break;
+    slug = `${baseSlug}-${i + 2}`;
+  }
+  // If every suffix attempt clashed, fall back to a timestamp suffix.
+  {
+    const { data: stillClash } = await supabaseAdmin
+      .from("blog_posts")
+      .select("slug")
+      .eq("slug", slug)
+      .maybeSingle();
+    if (stillClash) slug = `${baseSlug}-${Date.now()}`;
+  }
+
+  const words = String(draft.content_md ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
+
+  const { error: insErr } = await supabaseAdmin.from("blog_posts").insert({
+    slug,
+    title: draft.title,
+    excerpt: draft.excerpt ?? null,
+    content_md: draft.content_md,
+    tags: draft.tags ?? [],
+    meta_title: draft.meta_title ?? null,
+    meta_description: draft.meta_description ?? null,
+    post_type: "job",
+    job_stage: draft.job_stage ?? "notification",
+    published: true,
+    published_at: new Date().toISOString(),
+    reading_minutes: Math.max(1, Math.round(words / 200)),
+    author_name: "SSC Mentor AI",
+  });
+  if (insErr) throw new Error(insErr.message);
+
+  return { slug };
+}
+
+/**
+ * Full run: read source site(s), skip already-seen URLs, generate articles
+ * and auto-publish each one to blog_posts.
+ */
+export async function scanAndDraftJobs(limit = MAX_NEW_PER_RUN): Promise<{
+  scanned: number;
+  created: number;
+  published: number;
+  pending: number;
+  titles: string[];
+  slugs: string[];
+}> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
   const links: ScannedLink[] = [];
@@ -224,7 +301,9 @@ export async function scanAndDraftJobs(
     }
   }
 
-  if (links.length === 0) return { scanned: 0, created: 0, titles: [] };
+  if (links.length === 0) {
+    return { scanned: 0, created: 0, published: 0, pending: 0, titles: [], slugs: [] };
+  }
 
   const urls = links.map((l) => l.url);
   const { data: existing } = await supabaseAdmin
@@ -236,20 +315,57 @@ export async function scanAndDraftJobs(
   const fresh = links.filter((l) => !seen.has(l.url)).slice(0, limit);
 
   const titles: string[] = [];
+  const slugs: string[] = [];
   let created = 0;
+  let published = 0;
+
   for (const link of fresh) {
     const draft = await writeArticle(link);
     if (!draft) continue;
-    const { error } = await supabaseAdmin
+
+    // Save the draft first so the source_url is recorded even if publishing fails.
+    const { data: inserted, error } = await supabaseAdmin
       .from("job_drafts" as never)
-      .insert(draft as never);
+      .insert(draft as never)
+      .select("id")
+      .maybeSingle();
     if (error) {
-      console.warn("[job-scan] insert failed", error.message);
+      console.warn("[job-scan] draft insert failed", error.message);
       continue;
     }
     created++;
-    titles.push(draft.title);
+    const draftId = (inserted as any)?.id as string | undefined;
+
+    try {
+      const { slug } = await publishDraftToBlogPosts(draft);
+      if (draftId) {
+        await supabaseAdmin
+          .from("job_drafts" as never)
+          .update({
+            status: "published",
+            published_post_slug: slug,
+            reviewed_at: new Date().toISOString(),
+          } as never)
+          .eq("id", draftId);
+      }
+      published++;
+      titles.push(draft.title);
+      slugs.push(slug);
+    } catch (e) {
+      console.warn(
+        "[job-scan] auto-publish failed; draft left pending for manual review",
+        draft.slug,
+        e,
+      );
+    }
   }
 
-  return { scanned: links.length, created, titles };
+  return {
+    scanned: links.length,
+    created,
+    published,
+    pending: created - published,
+    titles,
+    slugs,
+  };
 }

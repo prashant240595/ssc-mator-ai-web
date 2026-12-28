@@ -43,7 +43,7 @@ function AdminJobDraftsPage() {
   const reject = useServerFn(rejectJobDraft);
   const scan = useServerFn(runJobScanNow);
 
-  const [status, setStatus] = useState<StatusFilter>("pending");
+  const [status, setStatus] = useState<StatusFilter>("published");
   const [rows, setRows] = useState<JobDraft[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
@@ -78,9 +78,13 @@ function AdminJobDraftsPage() {
     setScanning(true);
     try {
       const r = await scan({ data: undefined as never });
-      toast.success(`Scanned ${r.scanned} links · ${r.created} new draft(s)`);
-      await refresh("pending");
-      setStatus("pending");
+      toast.success(
+        `Scanned ${r.scanned} links · ${r.published} auto-published` +
+          (r.pending > 0 ? ` · ${r.pending} pending review` : ""),
+      );
+      const next: StatusFilter = r.published > 0 ? "published" : "pending";
+      await refresh(next);
+      setStatus(next);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Scan failed");
     } finally {
@@ -174,8 +178,11 @@ function AdminJobDraftsPage() {
       </header>
 
       <p className="mb-4 text-sm text-muted-foreground">
-        AI checks the government-job source twice a day, writes full articles and queues
-        them here. Nothing goes live until you publish it.
+        AI checks the government-job source twice a day, writes full articles and
+        publishes them directly to <Link to="/jobs" className="underline">/jobs</Link>{" "}
+        automatically — no admin approval needed. Published posts appear under{" "}
+        <strong>published</strong>. An item shows under <strong>pending</strong> only if
+        auto-publish failed; use Retry publish there.
       </p>
 
       <div className="mb-4 flex flex-wrap gap-2">
@@ -244,7 +251,7 @@ function AdminJobDraftsPage() {
                       disabled={busy === d.id}
                       className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground disabled:opacity-60"
                     >
-                      <Check className="h-3.5 w-3.5" /> Publish
+                      <Check className="h-3.5 w-3.5" /> Retry publish
                     </button>
                     <button
                       onClick={() => onReject(d)}
@@ -338,20 +345,24 @@ function AdminJobDraftsPage() {
               >
                 <Save className="h-3.5 w-3.5" /> Save
               </button>
-              <button
-                onClick={() => onPublish(open)}
-                disabled={busy === open.id}
-                className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-60"
-              >
-                <Check className="h-3.5 w-3.5" /> Publish
-              </button>
-              <button
-                onClick={() => onReject(open)}
-                disabled={busy === open.id}
-                className="inline-flex items-center gap-1 rounded-lg border border-destructive px-3 py-2 text-xs font-semibold text-destructive disabled:opacity-60"
-              >
-                <X className="h-3.5 w-3.5" /> Reject
-              </button>
+              {open.status === "pending" && (
+                <>
+                  <button
+                    onClick={() => onPublish(open)}
+                    disabled={busy === open.id}
+                    className="inline-flex items-center gap-1 rounded-lg bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground disabled:opacity-60"
+                  >
+                    <Check className="h-3.5 w-3.5" /> Retry publish
+                  </button>
+                  <button
+                    onClick={() => onReject(open)}
+                    disabled={busy === open.id}
+                    className="inline-flex items-center gap-1 rounded-lg border border-destructive px-3 py-2 text-xs font-semibold text-destructive disabled:opacity-60"
+                  >
+                    <X className="h-3.5 w-3.5" /> Reject
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
