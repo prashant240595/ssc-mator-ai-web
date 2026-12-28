@@ -117,9 +117,17 @@ duplicate cards with split question counts.
   both posts returned HTTP 200 on `/jobs/<slug>` and appeared on `/jobs`.
   DB had 0 pending drafts before and after; existing pending drafts were none.
 - Android app (separate project `C:\Users\N.PK\AndroidStudioProjects\SscMentorAi`):
-  exam/PYQ/mock-test start interstitial removed and `showNormalInterstitialAd()`
-  now has an `isExamOrPracticePage()` URL guard; stale `practice_native_ad` hidden
-  on exam/test URLs; `compileDebugKotlin` passed. User builds/signs the APK.
+  exam question screen ads fixed:
+  - `/exams` and `/mock-tests` no longer get a page-level native ad slot in
+    `AppLayout.tsx` (previously `page_native_ad_exams` covered the exam questions);
+    Android also hides/blocks `page_native_ad_exams` on exam/practice URLs.
+  - No interstitial on exam questions. One full-page interstitial is shown only on
+    the Pre-Exam instructions screen (`/exams?type=mock_test&exam=...` or
+    `/exams?type=pyq&exam=...&year=...&shift=...`) before "Start Exam", once per
+    exam URL per 60s; chat/group 7-message interstitials unchanged.
+  - Verified on connected phone via `adb` logcat/screenshot; debug APK installed
+    (`:app:installDebug`), works. Version bumped to versionCode 17 / versionName
+    1.14 for the next signed release AAB/APK. User builds/signs release.
 
 ## Corrections made to my own earlier claims
 - I said the Worker bundle would fail to deploy over a 3 MB gzip limit. Wrong:

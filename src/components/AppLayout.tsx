@@ -98,6 +98,8 @@ function nativeAdSlotForPath(pathname: string): string | null {
     pathname === "/" ||
     pathname === "/daily-quiz" ||
     pathname === "/practice" ||
+    pathname === "/exams" ||
+    pathname === "/mock-tests" ||
     pathname === "/bookmarks" ||
     pathname === "/inbox" ||
     pathname.startsWith("/groups/") ||
