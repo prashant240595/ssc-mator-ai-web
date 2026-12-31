@@ -110,8 +110,14 @@ duplicate cards with split question counts.
   (`/admin/job-drafts`) defaults to `published`, shows `Retry publish` for pending
   failures, and no longer expects routine publishing. `publishJobDraft` reuses the
   shared helper and is idempotent for already-published drafts.
-- Cron hook `/api/public/hooks/scan-govt-jobs` push copy now says
-  `N new job post(s) published` with link to `/jobs`.
+- Cron hook `/api/public/hooks/scan-govt-jobs` notification (2026-12-31):
+  sends **one separate push per published job post** to all device-token users:
+  title `New job post 📢`, body `<post title> — <excerpt>`, `url: /jobs/<slug>`,
+  unique tag `job:<slug>` so Android shows each separately; pending-failure pushes
+  go only to admin with `/admin/job-drafts`. Android
+  `MyFirebaseMessagingService` fixed to read data title/body/url/tag, use unique
+  notification ids and pass `url` on tap (foreground); background FCM tap already
+  carries `data.url` to `MainActivity.handleNotificationClick`.
 - Verified live on Worker version `1c2042f3-bf18-4f75-9605-81a28295839c`:
   manual hook run scanned 121 links, created 2 and published 2 (`pending: 0`);
   both posts returned HTTP 200 on `/jobs/<slug>` and appeared on `/jobs`.

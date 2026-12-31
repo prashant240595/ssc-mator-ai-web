@@ -282,6 +282,13 @@ export async function publishDraftToBlogPosts(
  * Full run: read source site(s), skip already-seen URLs, generate articles
  * and auto-publish each one to blog_posts.
  */
+export type PublishedJob = {
+  title: string;
+  slug: string;
+  excerpt: string;
+  stage: JobStage;
+};
+
 export async function scanAndDraftJobs(limit = MAX_NEW_PER_RUN): Promise<{
   scanned: number;
   created: number;
@@ -289,6 +296,7 @@ export async function scanAndDraftJobs(limit = MAX_NEW_PER_RUN): Promise<{
   pending: number;
   titles: string[];
   slugs: string[];
+  posts: PublishedJob[];
 }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
@@ -302,7 +310,15 @@ export async function scanAndDraftJobs(limit = MAX_NEW_PER_RUN): Promise<{
   }
 
   if (links.length === 0) {
-    return { scanned: 0, created: 0, published: 0, pending: 0, titles: [], slugs: [] };
+    return {
+      scanned: 0,
+      created: 0,
+      published: 0,
+      pending: 0,
+      titles: [],
+      slugs: [],
+      posts: [],
+    };
   }
 
   const urls = links.map((l) => l.url);
@@ -316,6 +332,7 @@ export async function scanAndDraftJobs(limit = MAX_NEW_PER_RUN): Promise<{
 
   const titles: string[] = [];
   const slugs: string[] = [];
+  const posts: PublishedJob[] = [];
   let created = 0;
   let published = 0;
 
@@ -351,6 +368,12 @@ export async function scanAndDraftJobs(limit = MAX_NEW_PER_RUN): Promise<{
       published++;
       titles.push(draft.title);
       slugs.push(slug);
+      posts.push({
+        title: draft.title,
+        slug,
+        excerpt: draft.excerpt,
+        stage: draft.job_stage,
+      });
     } catch (e) {
       console.warn(
         "[job-scan] auto-publish failed; draft left pending for manual review",
@@ -367,5 +390,6 @@ export async function scanAndDraftJobs(limit = MAX_NEW_PER_RUN): Promise<{
     pending: created - published,
     titles,
     slugs,
+    posts,
   };
 }

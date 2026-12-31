@@ -23,29 +23,44 @@ export const Route = createFileRoute("/api/public/hooks/scan-govt-jobs")({
           const result = await scanAndDraftJobs();
           if (result.published > 0 || result.pending > 0) {
             const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-            const { data: admins } = await supabaseAdmin
-              .from("profiles")
-              .select("id")
-              .ilike("email", ADMIN_EMAIL);
-            const ids = (admins ?? []).map((r) => r.id as string);
-            if (ids.length) {
-              const title =
-                result.published > 0
-                  ? `${result.published} new job post${result.published > 1 ? "s" : ""} published`
-                  : `${result.pending} job draft${result.pending > 1 ? "s" : ""} pending review`;
-              const body =
-                result.titles.slice(0, 2).join(" • ") +
-                (result.titles.length > 2 ? " …" : "") +
-                (result.published > 0 ? " — live on /jobs" : "") +
-                (result.pending > 0 && result.published > 0
-                  ? ` · ${result.pending} failed to auto-publish`
-                  : "");
-              await sendPushToUsers(ids, {
-                title,
-                body,
-                url: result.published > 0 ? "/jobs" : "/admin/job-drafts",
-                tag: "job_posts",
-              });
+
+            // One separate notification per published job post, with that post's
+            // title + excerpt and direct /jobs/<slug> link, sent to every device.
+            if (result.published > 0 && result.posts.length > 0) {
+              const { data: tokenRows } = await supabaseAdmin
+                .from("device_tokens")
+                .select("user_id");
+              const recipients = Array.from(
+                new Set((tokenRows ?? []).map((r) => r.user_id as string)),
+              );
+              if (recipients.length) {
+                for (const post of result.posts) {
+                  const excerpt = String(post.excerpt ?? "").trim().slice(0, 140);
+                  await sendPushToUsers(recipients, {
+                    title: "New job post 📢",
+                    body: `${post.title}${excerpt ? ` — ${excerpt}` : ""}`,
+                    url: `/jobs/${post.slug}`,
+                    tag: `job:${post.slug}`,
+                  });
+                }
+              }
+            }
+
+            // Pending drafts (auto-publish failure) go only to the admin.
+            if (result.pending > 0) {
+              const { data: admins } = await supabaseAdmin
+                .from("profiles")
+                .select("id")
+                .ilike("email", ADMIN_EMAIL);
+              const adminIds = (admins ?? []).map((r) => r.id as string);
+              if (adminIds.length) {
+                await sendPushToUsers(adminIds, {
+                  title: `${result.pending} job draft${result.pending > 1 ? "s" : ""} pending review`,
+                  body: "Auto-publish failed — tap to review and publish manually",
+                  url: "/admin/job-drafts",
+                  tag: `job_pending_${Date.now()}`,
+                });
+              }
             }
           }
           return Response.json({ ok: true, ...result });
